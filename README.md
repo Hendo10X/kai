@@ -49,6 +49,12 @@ pip install -e ".[desktop]"
 
 # + voice (wake word, local speech recognition, push-to-talk)
 pip install -e ".[voice]"
+
+# optional: offline voices in many languages (Piper, GPL-3.0)
+pip install -e ".[piper]"
+
+# optional: match commands by meaning, in any language
+pip install -e ".[multilingual]"
 ```
 
 Or with pipx: `pipx install ".[desktop,voice]"`.
@@ -58,6 +64,38 @@ Or with pipx: `pipx install ".[desktop,voice]"`.
 Wake Kai by saying **"hey kai"**. The default wake engine (`namespot`) transcribes short speech snippets with a tiny local Whisper model and fuzzy-matches the name — accent-tolerant, and any wake name works via `wake_word.keyword`. Alternatives: `openwakeword` (lower CPU, but limited to its pre-trained phrases like "hey jarvis") and `porcupine` (needs a Picovoice key; the free tier was retired in June 2026 — install `.[porcupine]`). Run `kai hear` to see live mic levels and what the spotter hears.
 
 **Nigerian voices:** set `tts.engine: yarngpt` and add an API key from [yarnpgt.ai](https://www.yarngpt.ai) to have Kai speak with a Nigerian-accented voice (Tayo by default; pick any of YarnGPT's 16 voices with `tts.yarngpt.voice`). Note this sends Kai's *replies* to the YarnGPT cloud API (never your microphone audio); synthesized clips are cached locally so repeated phrases cost one call. The default `pyttsx3` engine remains fully offline.
+
+## Any language
+
+Talk to Kai in the language you think in. Speech recognition detects the language of each command, offline, and Kai answers in it.
+
+- **Built-in commands** understand English, Spanish, French, Portuguese, German and Chinese out of the box: "mets en pause", "qué hora es", "abre spotify", "打开微信". Accents don't matter ("arrete la musique" works).
+- **Any other language:** add your own phrases for any command under `language.phrases`, or give a custom command a list of `phrases`. Whisper hears about 100 languages.
+- **Meaning-based matching** (`pip install kai[multilingual]`, then `language.semantic.enabled: true`): a small local model matches what you meant, in any language, when no phrase fits. It asks "did you mean ...?" before running anything it guessed.
+- **Answers in your language:** Kai's replies are translated for every bundled language. The default OS voices switch to a voice for that language when your system has one; for good offline voices in many languages use Piper (`tts.engine: piper`, see below).
+- **Short commands** give the detector little to go on. List the languages you speak in `stt.languages` (e.g. `[en, fr]`) and Kai only picks among those.
+
+`kai languages` shows what Kai hears, matches and answers in, and where Piper voices go.
+
+```yaml
+stt:
+  model: base               # multilingual; base.en / small.en hear English only, a bit faster
+  language: auto            # or pin one: fr
+  languages: [en, fr]       # optional: only pick among these
+language:
+  reply: auto               # answer in the language you spoke (or always: en)
+  phrases:
+    it:
+      system.time: ["che ore sono"]
+tts:
+  engine: piper
+  piper:
+    voices: {en: en_US-lessac-medium, fr: fr_FR-siwis-medium}
+```
+
+Piper voices download once (`python -m piper.download_voices fr_FR-siwis-medium --data-dir <folder from kai languages>`), then speak with no internet. Languages without a Piper voice fall back to the OS voices.
+
+Adding a bundled language is one file: copy `src/kai/lang/es.py`, translate it, and list it in `src/kai/lang/__init__.py`.
 
 ## Quick start
 
@@ -127,7 +165,8 @@ wake_word:
   engine: auto              # namespot (any name) | openwakeword | porcupine
   sensitivity: 0.5          # higher = triggers more easily
 stt:
-  model: base.en            # tiny.en for speed, small.en for accuracy
+  model: base               # multilingual; tiny/small for speed/accuracy, *.en for English only
+  languages: []             # e.g. [en, fr]: the languages you speak
 push_to_talk:
   hotkey: ctrl+shift+space
 apps:

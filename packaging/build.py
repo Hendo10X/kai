@@ -7,6 +7,17 @@ The binary bundles the core + desktop + voice (namespot/faster-whisper)
 stack. openWakeWord and Porcupine are excluded to keep size down — the
 default namespot wake engine doesn't need them. Whisper models still
 download to the user's cache on first use.
+
+Fully offline first run (not done yet): download the models once, put them
+next to the binary, and point the config at them. Whisper: copy the
+faster-whisper model folders ("Systran/faster-whisper-base" and
+"...-tiny.en") and set stt.download_root and
+wake_word.download_root to that folder, or pass the folder path as
+stt.model. Piper voices are .onnx files for
+tts.piper.voices_dir; note piper-tts 1.3+ is GPL-3.0, so bundling it
+changes the binary's license. The meaning-based model (about 220 MB) goes
+in language.semantic.cache_dir and needs onnxruntime, which is excluded
+below.
 """
 
 import sys

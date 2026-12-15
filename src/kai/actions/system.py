@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kai.actions.registry import ActionRegistry
 from kai.intent import Context
+from kai.lang import format_date, format_time
 
 
 def _lock(slots: dict[str, str], ctx: Context) -> str:
@@ -21,7 +22,7 @@ def _lock(slots: dict[str, str], ctx: Context) -> str:
         )
     else:
         subprocess.run(["loginctl", "lock-session"], check=False)
-    return "Locking."
+    return ctx.t("system.locking")
 
 
 def _screenshot(slots: dict[str, str], ctx: Context) -> str:
@@ -31,15 +32,15 @@ def _screenshot(slots: dict[str, str], ctx: Context) -> str:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"screenshot-{datetime.now():%Y%m%d-%H%M%S}.png"
     pyautogui.screenshot(str(path))
-    return f"Screenshot saved to {path}"
+    return ctx.t("system.screenshot", path=path)
 
 
 def _time(slots: dict[str, str], ctx: Context) -> str:
-    return "It's " + datetime.now().strftime("%I:%M %p.").lstrip("0")
+    return ctx.t("system.time", time=format_time(datetime.now(), ctx.language))
 
 
 def _date(slots: dict[str, str], ctx: Context) -> str:
-    return datetime.now().strftime("Today is %A, %B %d.")
+    return format_date(datetime.now(), ctx.language)
 
 
 def register(registry: ActionRegistry) -> None:

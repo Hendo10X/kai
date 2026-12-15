@@ -13,7 +13,7 @@ def _search(slots: dict[str, str], ctx: Context) -> str:
     query = slots["query"]
     url_template = ctx.config.get("search_url", "https://www.google.com/search?q={query}")
     webbrowser.open(url_template.format(query=urllib.parse.quote_plus(query)))
-    return f"Searching for {query}"
+    return ctx.t("search.searching", query=query)
 
 
 def register(registry: ActionRegistry) -> None:

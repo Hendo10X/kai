@@ -22,7 +22,7 @@ def get_clipboard() -> str:
 def _read_clipboard(slots: dict[str, str], ctx: Context) -> str | None:
     text = get_clipboard().strip()
     if not text:
-        return "The clipboard is empty."
+        return ctx.t("reader.empty")
     ctx.say(text)
     return None if ctx.speaker else text  # print it when there's no TTS
 

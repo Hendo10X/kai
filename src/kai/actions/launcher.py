@@ -55,7 +55,7 @@ def _open_app(slots: dict[str, str], ctx: Context) -> str:
     aliases = ctx.config.get("apps") or {}
     target = aliases.get(name.lower(), name)
     launch(target)
-    return f"Opening {name}"
+    return ctx.t("launcher.opening", name=name)
 
 
 def register(registry: ActionRegistry) -> None:

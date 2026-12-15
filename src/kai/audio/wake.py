@@ -93,11 +93,15 @@ class NameSpotterListener:
         )
         self._device = config.get("device")
         # A dedicated small model keeps wake checks fast; the main STT model
-        # (base.en by default) is only used for the actual command.
+        # is only used for the actual command. The name is matched in Latin
+        # letters, so the spotter transcribes in English whatever language
+        # you speak to Kai in (set spot_language to change that).
         self._transcriber = Transcriber({
             "model": config.get("spot_model", "tiny.en"),
+            "language": config.get("spot_language", "en"),
             "device": "cpu",
             "compute_type": "int8",
+            "download_root": config.get("download_root"),
         })
         self._transcriber._load()  # eager, so the first wake isn't slow
 

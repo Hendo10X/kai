@@ -26,12 +26,12 @@ def _type_once(slots: dict[str, str], ctx: Context) -> None:
 
 def _start(slots: dict[str, str], ctx: Context) -> str:
     ctx.state[DICTATION_KEY] = True
-    return "Dictation on. Say 'stop dictation' to finish."
+    return ctx.t("dictation.on")
 
 
 def _stop(slots: dict[str, str], ctx: Context) -> str:
     ctx.state[DICTATION_KEY] = False
-    return "Dictation off."
+    return ctx.t("dictation.off")
 
 
 def register(registry: ActionRegistry) -> None:
