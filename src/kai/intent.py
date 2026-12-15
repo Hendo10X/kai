@@ -17,11 +17,17 @@ No cloud, no LLM. Matching runs in three passes, cheapest first:
    it is in between, and give up below that.
 
 Longer/more specific patterns win over shorter ones.
+
+Patterns can be in any language. Matching ignores accents on Latin letters
+("arrete" matches "arrête") while slots keep what was said, and a pattern
+written without a space before a slot ("打开{app}") matches text with no
+space there, for scripts that don't separate words.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any, Callable, Iterable
@@ -41,9 +47,38 @@ def normalize(text: str) -> str:
     Word-internal punctuation survives so slot values like "example.com"
     stay intact.
     """
-    text = _APOSTROPHE_RE.sub("", text.lower())
+    text = _APOSTROPHE_RE.sub("", unicodedata.normalize("NFC", text).lower())
     text = _EDGE_PUNCT_RE.sub(" ", text)
     return " ".join(text.split())
+
+
+def fold(text: str) -> str:
+    """Drop accents from Latin letters, one character for one character.
+
+    "écran" -> "ecran". Every other character (other scripts, ß, œ) is kept
+    as is, and the length never changes, so a position in the folded text
+    is the same position in the original and slots can keep their accents.
+    Expects NFC text, which ``normalize`` produces.
+    """
+    if text.isascii():
+        return text
+    out = []
+    for ch in text:
+        if ch.isascii():
+            out.append(ch)
+            continue
+        decomposed = unicodedata.normalize("NFD", ch)
+        base = decomposed[0]
+        if (
+            len(decomposed) > 1
+            and base.isascii()
+            and base.isalpha()
+            and all(unicodedata.combining(c) for c in decomposed[1:])
+        ):
+            out.append(base)
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 # Polite wrappers people add when talking to an assistant, matched as whole
@@ -60,45 +95,109 @@ FILLER_SUFFIXES: tuple[str, ...] = (
 )
 
 
-def strip_filler(text: str, extra_prefixes: Iterable[str] = ()) -> str:
+def strip_filler(
+    text: str,
+    extra_prefixes: Iterable[str] = (),
+    extra_suffixes: Iterable[str] = (),
+) -> str:
     """Remove leading/trailing filler from already-normalized *text*.
 
     Never strips the utterance down to nothing: if only filler is left,
-    the last non-empty form is returned.
+    the last non-empty form is returned. Accents don't matter, so
+    "sil vous plait" is stripped like "sil vous plaît".
     """
     prefixes = sorted(
-        {normalize(p) for p in (*FILLER_PREFIXES, *extra_prefixes) if p},
+        {fold(normalize(p)) for p in (*FILLER_PREFIXES, *extra_prefixes) if p},
         key=len, reverse=True,
     )
-    suffixes = sorted({normalize(s) for s in FILLER_SUFFIXES}, key=len, reverse=True)
+    suffixes = sorted(
+        {fold(normalize(s)) for s in (*FILLER_SUFFIXES, *extra_suffixes) if s},
+        key=len, reverse=True,
+    )
+    folded = fold(text)  # same length as text, so slicing lines up
     changed = True
     while changed:
         changed = False
         for prefix in prefixes:
-            if text.startswith(prefix + " "):
-                text = text[len(prefix) + 1 :]
+            cut = 0
+            if folded.startswith(prefix + " "):
+                cut = len(prefix) + 1
+            elif _unspaced(prefix[-1]) and folded.startswith(prefix) and len(folded) > len(prefix):
+                cut = len(prefix)  # "请打开微信"
+            if cut:
+                text, folded = text[cut:], folded[cut:]
                 changed = True
                 break
         for suffix in suffixes:
-            if text.endswith(" " + suffix):
-                text = text[: -len(suffix) - 1]
+            cut = 0
+            if folded.endswith(" " + suffix):
+                cut = len(suffix) + 1
+            elif _unspaced(suffix[0]) and folded.endswith(suffix) and len(folded) > len(suffix):
+                cut = len(suffix)
+            if cut:
+                text, folded = text[:-cut], folded[:-cut]
                 changed = True
                 break
     return text
 
 
+def _unspaced(ch: str) -> bool:
+    """True for characters of scripts written without spaces between words
+    (Chinese, Japanese kana, Thai, Lao, Khmer, Burmese)."""
+    code = ord(ch)
+    return (
+        0x3040 <= code <= 0x30FF  # hiragana, katakana
+        or 0x3400 <= code <= 0x9FFF  # CJK ideographs
+        or 0xF900 <= code <= 0xFAFF
+        or 0x0E00 <= code <= 0x0EFF  # Thai, Lao
+        or 0x1000 <= code <= 0x109F  # Myanmar
+        or 0x1780 <= code <= 0x17FF  # Khmer
+    )
+
+
 def compile_pattern(pattern: str) -> re.Pattern[str]:
-    """Compile a ``{slot}`` phrase into an anchored regex."""
-    parts: list[str] = []
+    """Compile a ``{slot}`` phrase into an anchored regex over folded text.
+
+    Match it against ``fold(normalize(text))``; slot spans line up with
+    the unfolded text.
+    """
+    # (regex, start, end) of each literal or slot, by position in *pattern*.
+    pieces: list[tuple[str, int, int]] = []
+
+    def add_literal(start: int, end: int) -> None:
+        raw = pattern[start:end]
+        literal = fold(normalize(raw))
+        if not literal:
+            return
+        lead = len(raw) - len(raw.lstrip())
+        trail = len(raw) - len(raw.rstrip())
+        regex = re.escape(literal).replace(r"\ ", r"\s+")
+        pieces.append((regex, start + lead, end - trail))
+
     pos = 0
     for match in _SLOT_RE.finditer(pattern):
-        parts.append(re.escape(normalize(pattern[pos : match.start()])).replace(r"\ ", r"\s+"))
-        parts.append(f"(?P<{match.group(1)}>.+?)")
+        add_literal(pos, match.start())
+        pieces.append((f"(?P<{match.group(1)}>.+?)", match.start(), match.end()))
         pos = match.end()
-    parts.append(re.escape(normalize(pattern[pos:])).replace(r"\ ", r"\s+"))
-    # \s+ between parts so "open {app}" doesn't match "opens the door"
-    # with app="s the door".
-    return re.compile(r"^\s*" + r"\s+".join(p for p in parts if p) + r"\s*$")
+    add_literal(pos, len(pattern))
+
+    # \s+ between parts so "open {app}" doesn't match "opens the door" with
+    # app="s the door"; \s* only where the pattern itself has no gap, as in
+    # "打开{app}" for scripts written without spaces.
+    out = r"^\s*"
+    for i, (regex, start, _end) in enumerate(pieces):
+        if i:
+            out += r"\s*" if pieces[i - 1][2] == start else r"\s+"
+        out += regex
+    return re.compile(out + r"\s*$")
+
+
+def _match_slots(regex: re.Pattern[str], text: str) -> dict[str, str] | None:
+    """Match *regex* on the folded *text*; slot values come from *text*."""
+    m = regex.match(fold(text))
+    if not m:
+        return None
+    return {k: text[m.start(k) : m.end(k)].strip() for k in m.groupdict()}
 
 
 @dataclass
@@ -110,16 +209,38 @@ class Intent:
     source: str = "builtin"  # builtin | custom | plugin name
     # Ask before running on a fuzzy match, however confident (e.g. shell commands).
     confirm_fuzzy: bool = False
+    # Language of ``patterns`` (e.g. "en"); None when it isn't known.
+    language: str | None = None
+    # Language of each pattern added later with ``add_patterns``.
+    pattern_languages: dict[str, str | None] = field(default_factory=dict, repr=False)
     _compiled: list[tuple[str, re.Pattern[str]]] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
+        self.patterns = list(self.patterns)
         self._compiled = [(p, compile_pattern(p)) for p in self.patterns]
 
+    def add_patterns(self, patterns: Iterable[str], language: str | None) -> int:
+        """Add phrases in *language* (e.g. a French pack). Returns how many
+        were new."""
+        added = 0
+        for pattern in patterns:
+            if not pattern or pattern in self.pattern_languages or pattern in self.patterns:
+                continue
+            self.patterns.append(pattern)
+            self._compiled.append((pattern, compile_pattern(pattern)))
+            self.pattern_languages[pattern] = language
+            added += 1
+        return added
+
+    def language_of(self, pattern: str) -> str | None:
+        return self.pattern_languages.get(pattern, self.language)
+
     def match(self, text: str) -> dict[str, str] | None:
+        text = normalize(text)
         for _, regex in self._compiled:
-            m = regex.match(text)
-            if m:
-                return {k: v.strip() for k, v in m.groupdict().items()}
+            slots = _match_slots(regex, text)
+            if slots is not None:
+                return slots
         return None
 
 
@@ -129,6 +250,11 @@ class Match:
     slots: dict[str, str]
     confidence: float = 1.0  # 1.0 = exact (or filler-stripped exact) match
     pattern: str = ""  # the pattern that matched
+
+    @property
+    def language(self) -> str | None:
+        """Language of the matched phrase, when known."""
+        return self.intent.language_of(self.pattern) if self.pattern else self.intent.language
 
     @property
     def exact(self) -> bool:
@@ -144,15 +270,23 @@ class Match:
 class Context:
     """Shared runtime state handed to every action handler."""
 
-    def __init__(self, config: dict[str, Any], speaker: Any = None) -> None:
+    def __init__(self, config: dict[str, Any], speaker: Any = None, language: str = "en") -> None:
         self.config = config
         self.speaker = speaker  # tts Speaker or None
         self.state: dict[str, Any] = {}  # scratch space (e.g. dictation flag)
+        # Language Kai answers in for the command being handled (e.g. "fr").
+        self.language = language
+
+    def t(self, key: str, **values: Any) -> str:
+        """A built-in reply in the current language (English if missing)."""
+        from kai.lang import translate
+
+        return translate(key, self.language, **values)
 
     def say(self, text: str) -> None:
         """Speak if TTS is available; the CLI also prints handler responses."""
         if self.speaker is not None:
-            self.speaker.say(text)
+            self.speaker.say(text, language=self.language)
 
 
 def _specificity(intent: Intent, pattern_text: str) -> int:
@@ -171,8 +305,8 @@ _STOPWORDS = frozenset({"the", "a", "an", "my", "this", "that", "it", "some", "t
 _CONTENT_MATCH_CAP = 0.97
 
 
-def _content(text: str) -> str:
-    return " ".join(w for w in text.split() if w not in _STOPWORDS)
+def _content(text: str, stopwords: frozenset[str] = _STOPWORDS) -> str:
+    return " ".join(w for w in text.split() if w not in stopwords)
 
 
 def _segments(pattern: str) -> list[tuple[str, str]]:
@@ -188,10 +322,12 @@ def _segments(pattern: str) -> list[tuple[str, str]]:
     lit = normalize(pattern[pos:])
     if lit:
         out.append(("lit", lit))
-    return out
+    return [(kind, fold(value) if kind == "lit" else value) for kind, value in out]
 
 
-def fuzzy_score(pattern: str, text: str) -> tuple[float, dict[str, str]] | None:
+def fuzzy_score(
+    pattern: str, text: str, stopwords: frozenset[str] = _STOPWORDS
+) -> tuple[float, dict[str, str]] | None:
     """Score how closely normalized *text* fits *pattern* (0..1), with slots.
 
     Literal words are compared character by character, so mishearings like
@@ -202,15 +338,18 @@ def fuzzy_score(pattern: str, text: str) -> tuple[float, dict[str, str]] | None:
     segs = _segments(pattern)
     if not segs:
         return None
+    folded = fold(text)
     if all(kind == "lit" for kind, _ in segs):
         literal = " ".join(v for _, v in segs)
-        score = _ratio(literal, text)
-        content_p, content_t = _content(literal), _content(text)
+        score = _ratio(literal, folded)
+        # *stopwords* are expected folded already (IntentEngine folds them).
+        content_p, content_t = _content(literal, stopwords), _content(folded, stopwords)
         if content_p and content_t:
             score = max(score, _ratio(content_p, content_t) * _CONTENT_MATCH_CAP)
         return score, {}
 
-    words = text.split()
+    words = text.split()  # slot values keep their accents
+    fwords = folded.split()  # literals are compared without them
     best: tuple[float, dict[str, str]] | None = None
 
     def walk(i: int, w: int, matched: float, total: int, slots: dict[str, str]) -> None:
@@ -229,7 +368,7 @@ def fuzzy_score(pattern: str, text: str) -> tuple[float, dict[str, str]] | None:
             for span in range(max(1, n - 1), n + 2):
                 if w + span > len(words):
                     break
-                chunk = " ".join(words[w : w + span])
+                chunk = " ".join(fwords[w : w + span])
                 walk(i + 1, w + span, matched + _ratio(value, chunk) * len(value), total + len(value), slots)
         else:
             last = i == len(segs) - 1
@@ -252,10 +391,15 @@ class IntentEngine:
         self,
         strip_filler: bool = True,
         extra_filler: Iterable[str] = (),
+        extra_filler_suffixes: Iterable[str] = (),
+        stopwords: Iterable[str] = (),
     ) -> None:
         self._intents: dict[str, Intent] = {}
         self.strip_filler = strip_filler
         self.extra_filler: tuple[str, ...] = tuple(extra_filler)
+        self.extra_filler_suffixes: tuple[str, ...] = tuple(extra_filler_suffixes)
+        # Small words ignored when scoring near misses, in every language loaded.
+        self.stopwords: frozenset[str] = _STOPWORDS | frozenset(fold(normalize(w)) for w in stopwords)
 
     def register(self, intent: Intent) -> None:
         if intent.name in self._intents:
@@ -264,6 +408,9 @@ class IntentEngine:
 
     def unregister(self, name: str) -> None:
         self._intents.pop(name, None)
+
+    def get(self, name: str) -> Intent | None:
+        return self._intents.get(name)
 
     @property
     def intents(self) -> list[Intent]:
@@ -278,7 +425,7 @@ class IntentEngine:
             return []
         out = [text]
         if self.strip_filler:
-            stripped = strip_filler(text, self.extra_filler)
+            stripped = strip_filler(text, self.extra_filler, self.extra_filler_suffixes)
             if stripped and stripped != text:
                 out.insert(0, stripped)
         return out
@@ -287,12 +434,11 @@ class IntentEngine:
         best: tuple[int, Intent, dict[str, str], str] | None = None
         for intent in self._intents.values():
             for pattern_text, regex in intent._compiled:
-                m = regex.match(text)
-                if not m:
+                slots = _match_slots(regex, text)
+                if slots is None:
                     continue
                 score = _specificity(intent, pattern_text)
                 if best is None or score > best[0]:
-                    slots = {k: v.strip() for k, v in m.groupdict().items()}
                     best = (score, intent, slots, pattern_text)
         if best is None:
             return None
@@ -316,7 +462,7 @@ class IntentEngine:
         for candidate in self._candidates(text):
             for intent in self._intents.values():
                 for pattern_text, _ in intent._compiled:
-                    scored = fuzzy_score(pattern_text, candidate)
+                    scored = fuzzy_score(pattern_text, candidate, self.stopwords)
                     if scored is None:
                         continue
                     score, slots = scored

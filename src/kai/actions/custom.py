@@ -1,6 +1,7 @@
 """User-defined commands from config.yaml.
 
-Each entry under ``commands:`` needs a ``phrase`` (may contain {slots}) and
+Each entry under ``commands:`` needs a ``phrase`` (may contain {slots}), or
+a list of them under ``phrases`` (say it any way, in any language), and
 exactly one action key:
 
     run:  shell command (slots substituted with str.format; spoken slot
@@ -8,6 +9,9 @@ exactly one action key:
     open: file, app, or URL
     keys: hotkey combo like "ctrl+shift+s"
     say:  spoken/printed response
+
+Optional ``language`` ("fr") says what language the phrases are in, so Kai
+answers in it when you type the command rather than say it.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from typing import Any
 from kai.actions.launcher import launch
 from kai.actions.registry import ActionRegistry
 from kai.intent import Context
+from kai.lang import base_code
 
 log = logging.getLogger(__name__)
 
@@ -59,10 +64,10 @@ def _make_handler(action: str, value: str):
                 rendered, shell=True, capture_output=True, text=True, timeout=60
             )
             output = (result.stdout or result.stderr or "").strip()
-            return output.splitlines()[0] if output else "Done."
+            return output.splitlines()[0] if output else ctx.t("done")
         if action == "open":
             launch(rendered)
-            return f"Opening {rendered}"
+            return ctx.t("launcher.opening", name=rendered)
         if action == "keys":
             import pyautogui
 
@@ -79,23 +84,29 @@ def register(registry: ActionRegistry, commands: list[dict[str, Any]]) -> int:
     """Register custom commands. Returns how many were registered."""
     count = 0
     for i, entry in enumerate(commands or []):
-        phrase = entry.get("phrase")
+        phrases = entry.get("phrases") or []
+        if isinstance(phrases, str):
+            phrases = [phrases]
+        if entry.get("phrase"):
+            phrases = [entry["phrase"], *phrases]
+        phrases = [str(p) for p in phrases if p]
         actions = [k for k in ACTION_KEYS if k in entry]
-        if not phrase or len(actions) != 1:
+        if not phrases or len(actions) != 1:
             log.warning(
-                "Skipping custom command %d: needs 'phrase' and exactly one of %s",
+                "Skipping custom command %d: needs 'phrase' (or 'phrases') and exactly one of %s",
                 i, "/".join(ACTION_KEYS),
             )
             continue
         action = actions[0]
         registry.register(
             name=f"custom.{i}.{action}",
-            patterns=[phrase],
+            patterns=phrases,
             handler=_make_handler(action, str(entry[action])),
             description=entry.get("description", f"{action}: {entry[action]}"),
             source="custom",
             # Never run a shell command on a guess: fuzzy matches always ask.
             confirm_fuzzy=action == "run",
+            language=base_code(entry.get("language")),
         )
         count += 1
     return count

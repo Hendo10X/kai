@@ -24,24 +24,48 @@ DEFAULTS: dict[str, Any] = {
         "access_key": "",  # Porcupine only (Picovoice retired its free tier 2026-06)
         "sensitivity": 0.5,
         "spot_model": "tiny.en",  # whisper model used by the namespot engine
+        "spot_language": "en",  # the name is matched in Latin letters, so English works for any speaker
         "energy_threshold": None,  # None = auto-calibrate from ambient noise
     },
     "microphone": {
         "device": None,  # None = system default; index or name substring otherwise
     },
     "stt": {
-        "model": "base.en",  # any faster-whisper model id
+        "model": "base",  # any faster-whisper model id; *.en models hear English only
+        "language": "auto",  # auto = detect per command | en | fr | ...
+        "languages": [],  # limit detection to these, e.g. ["en", "fr"]
+        "min_language_probability": 0.0,  # below this, use fallback_language
+        "fallback_language": None,  # None = first of `languages`
+        "download_root": None,  # None = faster-whisper's cache; a folder for bundled models
         "device": "cpu",
         "compute_type": "int8",
         "max_seconds": 10,
         "silence_seconds": 1.2,
     },
+    "language": {
+        "default": "en",  # replies before Kai has heard any language
+        "reply": "auto",  # auto = answer in the language you spoke | en | fr | ...
+        "packs": "auto",  # auto = every bundled pack | a list, e.g. ["fr", "es"]
+        "phrases": {},  # your own phrases: {fr: {media.play_pause: ["coupe la zik"]}}
+        "semantic": {
+            "enabled": False,  # meaning-based matching; needs `pip install kai[multilingual]`
+            "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+            "cache_dir": None,  # None = <data dir>/kai/models
+            "auto_threshold": 0.9,  # at or above: just do it
+            "suggest_threshold": 0.75,  # between the two: ask "did you mean ...?"
+        },
+    },
     "tts": {
         "enabled": True,
-        "engine": "pyttsx3",  # pyttsx3 (offline) | yarngpt (Nigerian voices, cloud)
+        "engine": "pyttsx3",  # pyttsx3 (offline) | piper (offline, many languages) | yarngpt (cloud)
         "rate": 180,
         "volume": 1.0,
         "voice": None,  # substring of a voice name, e.g. "Zira"
+        "piper": {
+            "voices": {},  # language -> voice, e.g. {en: en_US-lessac-medium, fr: fr_FR-siwis-medium}
+            "voices_dir": None,  # None = <data dir>/kai/piper-voices
+            "default_language": None,  # None = first voice listed
+        },
         "yarngpt": {
             "api_key": "",  # or env YARNGPT_API_KEY (get one at yarngpt.ai)
             "voice": None,  # None = persona's voice (Tayo/Regina/Wura); else e.g. Idera
@@ -117,15 +141,37 @@ microphone:
   device: null              # null = system default
 
 stt:
-  model: base.en            # tiny.en | base.en | small.en | medium | large-v3
+  model: base               # multilingual: tiny | base | small | medium | large-v3
+                            # English only (a bit faster): tiny.en | base.en | small.en
+  language: auto            # auto = detect each command's language | en | fr | ...
+  languages: []             # the languages you speak, e.g. [en, fr]: detection
+                            # only picks from these, which helps a lot on short commands
   device: cpu
   compute_type: int8
 
+# Kai understands the built-in commands in English, Spanish, French,
+# Portuguese, German and Chinese, and answers in the language you spoke.
+language:
+  default: en               # answers before Kai has heard you
+  reply: auto               # auto | en | fr | ... (always answer in one language)
+  packs: auto               # auto = all bundled packs, or e.g. [fr, es]
+  phrases: {}               # extra phrases for any command, in any language:
+  #  fr:
+  #    media.play_pause: ["coupe la zik"]
+  #  it:                     # a language with no bundled pack
+  #    system.time: ["che ore sono"]
+  semantic:                 # meaning-based matching (pip install kai[multilingual])
+    enabled: false          # downloads a ~220 MB model once, then works offline
+
 tts:
   enabled: true
-  engine: pyttsx3           # pyttsx3 (offline) | yarngpt (Nigerian voices, cloud API)
+  engine: pyttsx3           # pyttsx3 (offline OS voices) | piper (offline, many
+                            # languages) | yarngpt (Nigerian voices, cloud API)
   rate: 180
   voice: null               # substring of an installed voice name (pyttsx3 only)
+  piper:                    # only used when engine: piper; `kai languages` shows
+    voices: {}              # where to put voices, e.g.
+                            # {en: en_US-lessac-medium, fr: fr_FR-siwis-medium}
   yarngpt:                  # only used when engine: yarngpt
     api_key: ""             # or set env YARNGPT_API_KEY — get a key at yarngpt.ai
     voice: null             # null = Kai's voice (Tayo); others: Idera, Emma, Zainab,
@@ -153,7 +199,8 @@ matching:
   auto_threshold: 0.9       # 0..1, at or above: run it
   suggest_threshold: 0.72   # 0..1, between this and auto: ask first
 
-# Custom voice commands. Each needs a phrase and exactly one action:
+# Custom voice commands. Each needs a phrase (or a list under `phrases`,
+# in any language) and exactly one action:
 #   run:  shell command        open: file/app/url
 #   keys: hotkey combo         say:  spoken response
 commands:
@@ -163,6 +210,8 @@ commands:
   #   open: "C:/notes/standup.md"
   # - phrase: save everything
   #   keys: ctrl+s
+  # - phrases: [lock up, verrouille tout]
+  #   keys: win+l
 """
 
 

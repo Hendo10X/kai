@@ -6,6 +6,7 @@
     kai exec "open notes"   run a single command from text
     kai repl                interactive text mode (no mic needed)
     kai commands            list everything Kai understands
+    kai languages           languages Kai hears, matches and answers in
     kai config [--init]     show or create the config file
 """
 
@@ -125,6 +126,49 @@ def cmd_commands(args) -> int:
     return 0
 
 
+def cmd_languages(args) -> int:
+    from kai import lang
+    from kai.audio.piper import default_voices_dir
+    from kai.audio.stt import Transcriber
+
+    app = _build_app(enable_tts=False)
+    stt_cfg = app.config.get("stt", {})
+    transcriber = Transcriber(stt_cfg)
+    forced = transcriber.forced_language()
+    print(f"Speech recognition: {transcriber.model_name} — ", end="")
+    if forced:
+        print(f"always hears {forced}")
+    else:
+        allowed = stt_cfg.get("languages") or []
+        print("detects the language" + (f" among {', '.join(allowed)}" if allowed else " (any of ~100)"))
+
+    print("\nCommand phrases and replies:")
+    counts: dict[str, int] = {}
+    for intent in app.registry.list_intents():
+        for pattern in intent.patterns:
+            code = intent.language_of(pattern) or "any"
+            counts[code] = counts.get(code, 0) + 1
+    for code in sorted(counts, key=lambda c: (c != "en", c)):
+        pack = lang.get_pack(code)
+        name = pack.name if pack else code
+        replies = "replies" if lang.has_replies(code) else "replies in English"
+        print(f"  {code:4} {name:12} {counts[code]:3} phrases, {replies}")
+    reply = app.lang_cfg.get("reply", "auto")
+    print(f"Answers in: {'the language you speak' if reply in (None, '', 'auto') else reply}")
+    sem = app.lang_cfg.get("semantic") or {}
+    print(f"Meaning-based matching: {'on' if sem.get('enabled') else 'off'}")
+
+    tts_cfg = app.config.get("tts", {})
+    print(f"\nVoice: {tts_cfg.get('engine', 'pyttsx3')}")
+    if str(tts_cfg.get("engine")).lower() == "piper":
+        piper_cfg = tts_cfg.get("piper") or {}
+        voices_dir = piper_cfg.get("voices_dir") or default_voices_dir()
+        print(f"  Piper voices folder: {voices_dir}")
+        for code, spec in (piper_cfg.get("voices") or {}).items():
+            print(f"  {code:4} {spec}")
+    return 0
+
+
 def cmd_config(args) -> int:
     if args.init:
         path = config_module.init_config(force=args.force)
@@ -162,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     p_repl.set_defaults(func=cmd_repl)
 
     sub.add_parser("commands", help="list all registered commands").set_defaults(func=cmd_commands)
+    sub.add_parser(
+        "languages", help="languages Kai hears, matches and answers in"
+    ).set_defaults(func=cmd_languages)
 
     p_cfg = sub.add_parser("config", help="show or create the config file")
     p_cfg.add_argument("--init", action="store_true", help="write the starter config")

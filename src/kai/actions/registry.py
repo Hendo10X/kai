@@ -26,10 +26,15 @@ class ActionRegistry:
         description: str = "",
         source: str = "builtin",
         confirm_fuzzy: bool = False,
+        language: str | None = None,
     ) -> Intent:
+        """Register a command. *language* is the language its phrases are
+        in ("en"), when known; more phrases can be added later with
+        ``Intent.add_patterns``."""
         intent = Intent(
             name=name, patterns=patterns, handler=handler,
             description=description, source=source, confirm_fuzzy=confirm_fuzzy,
+            language=language,
         )
         self.engine.register(intent)
         return intent

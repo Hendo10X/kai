@@ -12,16 +12,14 @@ Remi, Adam.
 from __future__ import annotations
 
 import hashlib
-import io
 import logging
 import os
-import wave
 from pathlib import Path
 from typing import Any
 
 from platformdirs import user_cache_dir
 
-from kai.audio.tts import _QueueSpeaker
+from kai.audio.tts import _QueueSpeaker, play_wav
 
 log = logging.getLogger(__name__)
 
@@ -88,20 +86,9 @@ class YarnSpeaker(_QueueSpeaker):
     # ------------------------------------------------------------- playback
 
     def _play(self, wav_bytes: bytes) -> None:
-        import numpy as np
-        import sounddevice as sd
+        play_wav(wav_bytes)
 
-        with wave.open(io.BytesIO(wav_bytes)) as w:
-            frames = w.readframes(w.getnframes())
-            dtype = {1: np.uint8, 2: np.int16, 4: np.int32}[w.getsampwidth()]
-            data = np.frombuffer(frames, dtype=dtype)
-            channels = w.getnchannels()
-            if channels > 1:
-                data = data.reshape(-1, channels)
-            sd.play(data, w.getframerate())
-            sd.wait()
-
-    def _speak(self, text: str) -> None:
+    def _speak(self, text: str, language: str | None = None) -> None:
         self._play(self._synthesize(text))
 
     def _interrupt(self) -> None:
