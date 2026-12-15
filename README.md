@@ -1,12 +1,20 @@
 # Kai
 
-**Local-first, voice-powered desktop automation.** Control your computer with natural voice commands — no cloud, no accounts, no data leaving your machine.
+**Talk to your computer from across the room.** You're on the couch, a show is playing on your PC, and the keyboard is out of reach. Say "hey kai, pause it" and it pauses.
+
+Kai is a voice assistant for the small stuff: play and pause, skip, turn it down, open the browser, lock the screen, and any chore you teach it. Everything runs on your machine. No cloud, no accounts, nothing leaves your computer.
+
+## Just talk normally
+
+You don't have to learn exact phrases. "Pause it", "could you pause the show?" and "pause my show please" all do the same thing, and so does a slightly misheard "next truck". When Kai isn't sure, it checks first:
 
 ```
-Wake Word → Speech Recognition → Intent Engine → Action Registry → Plugin System → Execution Layer
+» turn it down a bit
+Did you mean 'turn it down'? Say yes and I'm on it.
+» yeah
 ```
 
-Everything runs locally: openWakeWord for wake-word detection (no account or API key needed), faster-whisper for speech recognition, your OS's own voices for speech output.
+Say yes (or "yeah", "do it") to run the guess, no to drop it, or just say something else.
 
 ## Download
 
@@ -60,38 +68,39 @@ kai run                # full assistant: say "hey kai", then your command
 kai tray               # same, minimized to the system tray
 ```
 
-Things to say (or type):
+Things to say (or type), from the couch or the desk:
 
 | You say | Kai does |
 |---|---|
+| `pause it` / `play` / `pause the show` | toggles whatever is playing |
+| `next episode` / `skip` / `go back a song` | media keys |
+| `turn it down` / `louder` / `mute` | volume |
 | `open firefox` | launches the app |
 | `search for rust lifetimes` | opens a web search |
-| `next track` / `pause` / `volume up` | media keys |
-| `type hello world` | types into the focused window |
-| `start dictation` … `stop dictation` | types everything you say |
-| `read clipboard` | reads it aloud |
-| `take a screenshot` | saves to Pictures/kai |
 | `lock screen` / `what time is it` | system controls |
+| `take a screenshot` | saves to Pictures/kai |
+| `read clipboard` | reads it aloud |
+| `type hello world` / `start dictation` … `stop dictation` | types for you |
 
 `kai commands` lists everything, including your custom commands and plugins.
 
-## Custom commands
+## Teach it your chores
 
-Edit the config file (`kai config` shows the path):
+Anything you do often can become a voice command. Edit the config file (`kai config` shows the path):
 
 ```yaml
 commands:
-  - phrase: deploy status
-    run: kubectl get pods
-  - phrase: open standup notes
-    open: "C:/notes/standup.md"
-  - phrase: save everything
-    keys: ctrl+shift+s
+  - phrase: empty the recycle bin
+    run: powershell -NoProfile -Command "Clear-RecycleBin -Force"
+  - phrase: show my notifications
+    keys: win+n
+  - phrase: put on youtube
+    open: https://www.youtube.com
   - phrase: ping {host}
     run: "ping -n 1 {host}"
 ```
 
-Each command needs a `phrase` (with optional `{slots}`) and exactly one action: `run` (shell), `open` (file/app/URL), `keys` (hotkey), or `say` (response).
+Each command needs a `phrase` (with optional `{slots}`) and exactly one action: `run` (shell), `open` (file/app/URL), `keys` (hotkey), or `say` (response). Custom commands get the same loose matching as the built-ins, so "could you empty recycle bin" works too. Shell (`run`) commands are the exception to "just do it": on a near miss Kai always asks before running them. Spoken `{slot}` values only go into a `run` command if they are plain words, numbers and `. , : @ + = / _ -`, so something like "ping x && calc" is refused instead of reaching your shell.
 
 ## Plugins
 
@@ -123,6 +132,16 @@ push_to_talk:
   hotkey: ctrl+shift+space
 apps:
   notes: notepad.exe        # aliases for "open notes"
+matching:
+  fuzzy: true               # match near misses and misheard words
+  auto_threshold: 0.9       # at or above: just do it
+  suggest_threshold: 0.72   # between the two: ask "did you mean ...?"
+```
+
+## How it works
+
+```
+Wake Word → Speech Recognition → Intent Engine → Action Registry → Plugin System → Execution Layer
 ```
 
 ## Development
@@ -136,7 +155,7 @@ Layout:
 
 ```
 src/kai/
-  intent.py        # pattern → intent matching (no cloud, no LLM)
+  intent.py        # phrase → intent matching: exact, filler-stripped, fuzzy (no cloud, no LLM)
   config.py        # YAML config, deep-merged over defaults
   app.py           # orchestrator: wires the whole pipeline
   cli.py           # kai run/tray/listen/exec/repl/commands/config

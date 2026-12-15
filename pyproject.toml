@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kai"
 version = "0.1.2"
-description = "Local-first voice-powered desktop automation platform"
+description = "Local-first voice assistant for controlling your PC hands-free"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }

@@ -3,7 +3,8 @@
 Each entry under ``commands:`` needs a ``phrase`` (may contain {slots}) and
 exactly one action key:
 
-    run:  shell command (slots substituted with str.format)
+    run:  shell command (slots substituted with str.format; spoken slot
+          values are checked first so they can't inject shell syntax)
     open: file, app, or URL
     keys: hotkey combo like "ctrl+shift+s"
     say:  spoken/printed response
@@ -12,6 +13,7 @@ exactly one action key:
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 from typing import Any
 
@@ -23,9 +25,34 @@ log = logging.getLogger(__name__)
 
 ACTION_KEYS = ("run", "open", "keys", "say")
 
+# What a spoken slot value may contain before it goes into a `run` command:
+# letters and digits in any script, spaces, and . , : @ + = / _ -
+# None of these mean anything special to sh/bash or cmd.exe, so the value
+# can't end the command, chain another one, redirect, substitute or expand
+# a variable, whatever quotes the template puts around it. The template
+# itself is the user's own and keeps every shell feature it already used.
+_SAFE_SLOT_RE = re.compile(r"[\w .,:@+=/-]*")
+
+
+class UnsafeSlotValue(ValueError):
+    """A slot value that could change what a shell command does."""
+
+
+def check_shell_slots(slots: dict[str, str]) -> None:
+    """Raise UnsafeSlotValue if any slot value isn't safe to put in a shell."""
+    for name, value in slots.items():
+        if not _SAFE_SLOT_RE.fullmatch(value):
+            raise UnsafeSlotValue(
+                f"'{value}' has characters I won't pass to a shell command"
+            )
+        if value.startswith("-"):  # would read as an option, e.g. "-rf"
+            raise UnsafeSlotValue(f"'{value}' looks like a command option, so I skipped it")
+
 
 def _make_handler(action: str, value: str):
     def handler(slots: dict[str, str], ctx: Context) -> str | None:
+        if action == "run" and slots:
+            check_shell_slots(slots)
         rendered = value.format(**slots) if slots else value
         if action == "run":
             result = subprocess.run(
@@ -67,6 +94,8 @@ def register(registry: ActionRegistry, commands: list[dict[str, Any]]) -> int:
             handler=_make_handler(action, str(entry[action])),
             description=entry.get("description", f"{action}: {entry[action]}"),
             source="custom",
+            # Never run a shell command on a guess: fuzzy matches always ask.
+            confirm_fuzzy=action == "run",
         )
         count += 1
     return count
