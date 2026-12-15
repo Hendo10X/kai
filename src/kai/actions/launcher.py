@@ -38,6 +38,11 @@ def launch(target: str) -> None:
 
     if sys.platform == "win32":
         # Let the shell resolve app names like "notepad" or store aliases.
+        # Inside double quotes cmd.exe only treats " (ends the quote) and
+        # %VAR% (expanded before parsing) specially, so refuse those: a
+        # spoken name like 'x" & calc' must not become a second command.
+        if '"' in target or "%" in target or "\n" in target or "\r" in target:
+            raise ValueError(f"Won't open {target!r}: it has characters cmd.exe would run")
         subprocess.Popen(f'start "" "{target}"', shell=True)  # noqa: S602
     elif sys.platform == "darwin":
         subprocess.Popen(["open", "-a", target])

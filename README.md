@@ -100,7 +100,7 @@ commands:
     run: "ping -n 1 {host}"
 ```
 
-Each command needs a `phrase` (with optional `{slots}`) and exactly one action: `run` (shell), `open` (file/app/URL), `keys` (hotkey), or `say` (response). Custom commands get the same loose matching as the built-ins, so "could you empty recycle bin" works too. Shell (`run`) commands are the exception to "just do it": on a near miss Kai always asks before running them.
+Each command needs a `phrase` (with optional `{slots}`) and exactly one action: `run` (shell), `open` (file/app/URL), `keys` (hotkey), or `say` (response). Custom commands get the same loose matching as the built-ins, so "could you empty recycle bin" works too. Shell (`run`) commands are the exception to "just do it": on a near miss Kai always asks before running them. Spoken `{slot}` values only go into a `run` command if they are plain words, numbers and `. , : @ + = / _ -`, so something like "ping x && calc" is refused instead of reaching your shell.
 
 ## Plugins
 
