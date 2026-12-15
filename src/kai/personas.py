@@ -22,6 +22,8 @@ class Persona:
     unknown: str  # {text} = what the user said
     error: str  # {error} = the exception
     greeting: str
+    suggest: str = "Did you mean '{phrase}'? Say yes to do it."  # {phrase} = best guess
+    never_mind: str = "Okay, never mind."
 
     def ack(self) -> str:
         return random.choice(self.acks)
@@ -37,6 +39,8 @@ KAI = Persona(
     unknown="No idea what '{text}' means, boss.",
     error="Yeah, that didn't work: {error}",
     greeting="Kai here. Say the word.",
+    suggest="Did you mean '{phrase}'? Say yes and I'm on it.",
+    never_mind="Cool, forget it.",
 )
 
 PERSONAS: dict[str, Persona] = {"kai": KAI}

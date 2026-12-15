@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -10,18 +11,35 @@ from kai import config as config_module
 from kai.actions import custom as custom_actions
 from kai.actions import dictation, launcher, media, reader, search, system
 from kai.actions.registry import ActionRegistry
-from kai.intent import Context
+from kai.intent import Context, Match, normalize, strip_filler
 from kai.personas import get_persona
 from kai.plugins.loader import load_plugins
 
 log = logging.getLogger(__name__)
 
+# "Did you mean ...?" state: the guess waits this long for a yes or no.
+PENDING_KEY = "_pending_suggestion"
+PENDING_TTL_SECONDS = 30.0
+_YES = frozenset({
+    "yes", "yeah", "yep", "yup", "ya", "sure", "correct", "right", "do it",
+    "go ahead", "yes do it", "thats right", "affirmative", "ok", "okay",
+})
+_NO = frozenset({"no", "nope", "nah", "cancel", "never mind", "nevermind", "no thanks", "stop"})
+
 
 class KaiApp:
     def __init__(self, config: dict[str, Any] | None = None, enable_tts: bool = True) -> None:
         self.config = config if config is not None else config_module.load_config()
-        self.registry = ActionRegistry()
         self.persona = get_persona(self.config.get("persona"))
+        self.matching = self.config.get("matching", {}) or {}
+        self.registry = ActionRegistry()
+        engine = self.registry.engine
+        engine.strip_filler = bool(self.matching.get("strip_filler", True))
+        # Leftover wake words ("kai, pause it") are filler too.
+        wake_names = [self.persona.name, *self.persona.wake_aliases]
+        engine.extra_filler = tuple(
+            [*(f"hey {n}" for n in wake_names), *wake_names, *(self.matching.get("filler") or [])]
+        )
 
         speaker = None
         if enable_tts:
@@ -59,7 +77,40 @@ class KaiApp:
                 return match.intent.handler(match.slots, self.ctx)
             dictation.type_text(text + " ")
             return None
-        return self.registry.execute(text, self.ctx)
+
+        answer = self._answer_pending(text)
+        if answer is not None:
+            return answer
+
+        match = self.registry.resolve(text)
+        if match is None and self.matching.get("fuzzy", True):
+            match = self.registry.suggest(
+                text, min_score=float(self.matching.get("suggest_threshold", 0.72))
+            )
+            if match is not None:
+                auto = float(self.matching.get("auto_threshold", 0.9))
+                if match.confidence < auto or match.intent.confirm_fuzzy:
+                    self.ctx.state[PENDING_KEY] = (match, time.monotonic())
+                    return self.persona.suggest.format(phrase=match.phrase())
+        if match is None:
+            raise LookupError(f"No command matches: {text!r}")
+        return self.registry.run(match, self.ctx)
+
+    def _answer_pending(self, text: str) -> str | None:
+        """Handle a yes/no to the last "did you mean ...?". Any other reply
+        drops the guess and is treated as a fresh command (returns None)."""
+        pending: tuple[Match, float] | None = self.ctx.state.pop(PENDING_KEY, None)
+        if pending is None:
+            return None
+        match, asked_at = pending
+        if time.monotonic() - asked_at > PENDING_TTL_SECONDS:
+            return None
+        reply = strip_filler(normalize(text), ())
+        if reply in _YES:
+            return self.registry.run(match, self.ctx) or "Done."
+        if reply in _NO:
+            return self.persona.never_mind
+        return None
 
     def respond(self, text: str) -> str:
         """Execute and produce the user-facing/spoken reply."""

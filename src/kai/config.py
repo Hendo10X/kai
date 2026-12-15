@@ -55,6 +55,13 @@ DEFAULTS: dict[str, Any] = {
     "apps": {},  # alias -> executable/path, e.g. {"browser": "firefox"}
     "search_url": "https://www.google.com/search?q={query}",
     "commands": [],  # custom commands, see actions/custom.py
+    "matching": {
+        "strip_filler": True,  # "could you pause it please" -> "pause it"
+        "fuzzy": True,  # close-enough matches for misheard or reworded commands
+        "auto_threshold": 0.9,  # at or above: just do it
+        "suggest_threshold": 0.72,  # between the two: ask "did you mean ...?"
+        "filler": [],  # extra phrases to ignore at the start of a command
+    },
     "plugins": {
         "enabled": True,
         "dir": None,  # None = <config dir>/plugins
@@ -135,6 +142,16 @@ apps:
   # browser: firefox
 
 search_url: "https://www.google.com/search?q={query}"
+
+# How loosely Kai listens. Polite filler ("could you", "please") is ignored,
+# and near misses ("pause the music" for "pause music") are matched by
+# similarity: high scores just run, middling ones get "did you mean ...?".
+# Custom `run` commands always ask before running on a near miss.
+matching:
+  strip_filler: true
+  fuzzy: true
+  auto_threshold: 0.9       # 0..1, at or above: run it
+  suggest_threshold: 0.72   # 0..1, between this and auto: ask first
 
 # Custom voice commands. Each needs a phrase and exactly one action:
 #   run:  shell command        open: file/app/url

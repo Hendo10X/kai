@@ -67,6 +67,8 @@ def register(registry: ActionRegistry, commands: list[dict[str, Any]]) -> int:
             handler=_make_handler(action, str(entry[action])),
             description=entry.get("description", f"{action}: {entry[action]}"),
             source="custom",
+            # Never run a shell command on a guess: fuzzy matches always ask.
+            confirm_fuzzy=action == "run",
         )
         count += 1
     return count
